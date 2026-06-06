@@ -8,17 +8,20 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"willing/internal/db"
+	"willing/internal/hub"
 	"willing/webui"
 )
 
 type Config struct {
-	DB *db.Store
+	DB  *db.Store
+	Hub *hub.Hub
 }
 
 func New(cfg Config) http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
 
+	// Health check
 	r.GET("/api/health", func(c *gin.Context) {
 		status := gin.H{
 			"ok":   true,
@@ -40,6 +43,7 @@ func New(cfg Config) http.Handler {
 
 	api := r.Group("/api")
 
+	// System config (from template)
 	api.GET("/system-config", func(c *gin.Context) {
 		if cfg.DB == nil {
 			c.JSON(http.StatusOK, gin.H{"items": gin.H{}})
@@ -89,6 +93,28 @@ func New(cfg Config) http.Handler {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
+	// Latest prices snapshot (REST fallback)
+	api.GET("/latest-prices", func(c *gin.Context) {
+		if cfg.Hub == nil {
+			c.JSON(http.StatusOK, gin.H{"prices": gin.H{}})
+			return
+		}
+		snap := cfg.Hub.LatestSnapshot()
+		if snap == nil {
+			c.JSON(http.StatusOK, gin.H{"prices": gin.H{}, "ts": 0})
+			return
+		}
+		c.JSON(http.StatusOK, snap)
+	})
+
+	// WebSocket endpoint for frontend
+	if cfg.Hub != nil {
+		r.GET("/ws", func(c *gin.Context) {
+			cfg.Hub.ServeWS(c.Writer, c.Request)
+		})
+	}
+
+	// Serve SPA frontend
 	webui.Register(r)
 
 	return r
